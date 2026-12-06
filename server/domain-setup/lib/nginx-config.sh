@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -euo pipefail
+
 ###################################################################################################
 # DEFAULT CONFIGURATION
 ###################################################################################################
@@ -16,28 +18,35 @@ ALLOW_WEBSOCKET=false
 while getopts "h?w?p:d:" opt; do
     case "$opt" in
     h)
-        echo "Parameter: [<value> / (flag)]"
+        echo "Parameter:"
         echo "-d  <new domain>"
         echo "-p  <new internal port mapping>"
         echo "-w  (allow websocket connection)"
         exit 0
         ;;
-    d)  
+    d)
         DOMAIN=$OPTARG
         ;;
-    p)  
+    p)
         PORT=$OPTARG
         ;;
-    w)  
+    w)
         ALLOW_WEBSOCKET=true
         ;;
     esac
 done
 
+if [ "${DOMAIN}" = "<new domain>" ] || [ "${PORT}" = "<new internal port mapping>" ]; then
+    echo "ERROR: domain and port must be set (via -d, -p or in the script configuration)."
+    exit 1
+fi
+
 
 ###################################################################################################
 # DEFINES
 ###################################################################################################
+
+NGINX_CONF="/etc/nginx/conf.d/${DOMAIN}.http.conf"
 
 NGINX_LETS_ENCRYPT_GATEWAY_CONFIG="
 server {
@@ -77,18 +86,30 @@ server {
 ###################################################################################################
 
 echo "[INFO] creating gateway..."
-sudo service nginx stop
+sudo mkdir -p /etc/nginx/conf.d
 
 if [ ${ALLOW_WEBSOCKET} == true ]; then
-    echo "${NGINX_LETS_ENCRYPT_GATEWAY_WITH_WEBSOCKET_CONFIG}" | sudo tee /etc/nginx/conf.d/${DOMAIN}.http.conf > /dev/null
-else 
-    echo "${NGINX_LETS_ENCRYPT_GATEWAY_CONFIG}" | sudo tee /etc/nginx/conf.d/${DOMAIN}.http.conf > /dev/null
+    echo "${NGINX_LETS_ENCRYPT_GATEWAY_WITH_WEBSOCKET_CONFIG}" | sudo tee "${NGINX_CONF}" > /dev/null
+else
+    echo "${NGINX_LETS_ENCRYPT_GATEWAY_CONFIG}" | sudo tee "${NGINX_CONF}" > /dev/null
 fi
 
+# validate before applying, so a broken config never takes nginx down
+sudo nginx -t
+if sudo systemctl is-active --quiet nginx; then
+    sudo systemctl reload nginx
+else
+    sudo systemctl start nginx
+fi
 
 echo "" && echo "[INFO] requesting Let's Encrypt certificate(s)..."
-sudo service nginx start
-sudo certbot --nginx --agree-tos --register-unsafely-without-email --rsa-key-size 4096 --redirect -d ${DOMAIN}
-
+if sudo certbot certificates 2>/dev/null | grep -q "Certificate Name: ${DOMAIN}$"; then
+    # A certificate already exists: redeploy it into the (freshly rewritten)
+    # config instead of hitting the ACME API again — no issuance, no rate limit.
+    echo "[INFO] certificate for ${DOMAIN} already exists, redeploying it..."
+    sudo certbot install --cert-name "${DOMAIN}" --nginx
+else
+    sudo certbot --nginx --agree-tos --register-unsafely-without-email --rsa-key-size 4096 --redirect -d "${DOMAIN}"
+fi
 
 echo "" && echo "[INFO] nginx configuration done."

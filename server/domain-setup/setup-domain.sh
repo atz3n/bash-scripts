@@ -1,10 +1,12 @@
 #!/bin/bash
 
+set -euo pipefail
+
 ###################################################################################################
-# CONFIGURATION
+# DEFAULT CONFIGURATION
 ###################################################################################################
 
-USER="<sudo user name>"
+DOMAIN_USER="<sudo user name>"
 
 DOMAIN="<application domain>"
 APPLICATION_PORT="<application port>"
@@ -31,15 +33,15 @@ while [[ "$#" -gt 0 ]]; do
             ;;
         -d|--domain)
             DOMAIN=$2
-            shift 
+            shift
             ;;
         -p|--port)
             APPLICATION_PORT=$2
-            shift 
+            shift
             ;;
         -u|--user)
-            USER=$2
-            shift 
+            DOMAIN_USER=$2
+            shift
             ;;
         *)
             echo "Unknown parameter passed: $1"
@@ -50,25 +52,30 @@ while [[ "$#" -gt 0 ]]; do
     shift
 done
 
+if [ "${DOMAIN}" = "<application domain>" ] || [ "${APPLICATION_PORT}" = "<application port>" ] || [ "${DOMAIN_USER}" = "<sudo user name>" ]; then
+    echo "ERROR: user, domain and port must all be set (via -u, -d, -p or in the script configuration)."
+    exit 1
+fi
+
 
 ###################################################################################################
 # DEFINES
 ###################################################################################################
 
-HERE="$(pwd)/$(dirname $0)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
 ###################################################################################################
 # MAIN
 ###################################################################################################
 
-cd ${HERE}
+cd "${HERE}"
 
 WEBSOCKET_FLAG=""
 if [ ${ALLOW_WEBSOCKET} == true ]; then WEBSOCKET_FLAG="-w"; fi
 
-scp ./lib/nginx-config.sh ${USER}@${DOMAIN}:
-ssh -t ${USER}@${DOMAIN} "./nginx-config.sh -d ${DOMAIN} -p ${APPLICATION_PORT} ${WEBSOCKET_FLAG}"
-ssh -t ${USER}@${DOMAIN} "rm nginx-config.sh"
+scp ./lib/nginx-config.sh "${DOMAIN_USER}@${DOMAIN}:"
+ssh -t "${DOMAIN_USER}@${DOMAIN}" "./nginx-config.sh -d ${DOMAIN} -p ${APPLICATION_PORT} ${WEBSOCKET_FLAG}"
+ssh -t "${DOMAIN_USER}@${DOMAIN}" "rm nginx-config.sh"
 
 echo "" && echo "[INFO] Done. Domain set up."

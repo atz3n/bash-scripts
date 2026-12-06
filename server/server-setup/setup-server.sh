@@ -1,12 +1,14 @@
 #!/bin/bash
 
+set -euo pipefail
+
 ###################################################################################################
 # CONFIGURATION
 ###################################################################################################
 
 DOMAIN="<server domain>"
-USER="<new sudo user name>"
-PASSWORD="<new sudo user password>"
+NEW_USER="<new sudo user name>"
+PASSWORD="<new sudo user password>" # leave empty to be prompted (avoid passwords on the command line)
 
 # Optional add your ssh public key to the know keys of the new sudo user.
 # The known public keys of the root account will be copied to the new sudo user automatically.
@@ -16,6 +18,8 @@ PASSWORD="<new sudo user password>"
 INSTALL_DOCKER=false
 INSTALL_NGINX=false
 INSTALL_LETSENCRYPT=false
+INSTALL_FAIL2BAN=false
+ENABLE_FIREWALL=false
 SKIP_SUDO_USER=false
 UPDATE_LOCALE_LANGUAGE=false
 
@@ -29,11 +33,13 @@ while [[ "$#" -gt 0 ]]; do
         -h|--help)
             echo "Parameter: [<value> / (flag)]"
             echo "-d or --domain  <server domain>"
-            echo "-p or --password  <new sudo user password>"
+            echo "-p or --password  <new sudo user password> (prompted if not set)"
             echo "-u or --user  <new sudo user name>"
             echo "-o or --install-docker  (install docker)"
             echo "-g or --install-nginx  (install nginx)"
             echo "-l or --install-letsencrypt  (install let's encrypt)"
+            echo "-f or --install-fail2ban  (install fail2ban)"
+            echo "-w or --enable-firewall  (enable ufw firewall, allow ssh/http/https)"
             echo "-s or --skip-sudo-user  (skips the creation of new sudo user)"
             echo "-c or --update-local-language  (updates the profile language)"
             exit 0
@@ -47,25 +53,29 @@ while [[ "$#" -gt 0 ]]; do
         -l|--install-letsencrypt)
             INSTALL_LETSENCRYPT=true
             ;;
+        -f|--install-fail2ban)
+            INSTALL_FAIL2BAN=true
+            ;;
+        -w|--enable-firewall)
+            ENABLE_FIREWALL=true
+            ;;
         -d|--domain)
             DOMAIN=$2
-            shift 
+            shift
             ;;
         -p|--password)
             PASSWORD=$2
-            shift 
+            shift
             ;;
         -u|--user)
-            USER=$2
-            shift 
+            NEW_USER=$2
+            shift
             ;;
         -s|--skip-sudo-user)
             SKIP_SUDO_USER=true
-            shift 
             ;;
         -c|--update-local-language)
             UPDATE_LOCALE_LANGUAGE=true
-            shift 
             ;;
         *)
             echo "Unknown parameter passed: $1"
@@ -81,32 +91,41 @@ done
 # DEFINES
 ###################################################################################################
 
-HERE="$(pwd)/$(dirname $0)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
 ###################################################################################################
 # MAIN
 ###################################################################################################
 
-cd ${HERE}
+cd "${HERE}"
 
-if [ ${SKIP_SUDO_USER} == false ]; then
+if [ "${SKIP_SUDO_USER}" == false ]; then
+    if [ -z "${PASSWORD}" ]; then
+        read -rsp "[INFO] password for new sudo user '${NEW_USER}': " PASSWORD
+        echo ""
+    fi
+
     SSH_PUB_KEY_COMMAND=""
-    if [ "${SSH_PUB_KEY_NAME}" != "" ]; then
+    if [ -n "${SSH_PUB_KEY_NAME:-}" ]; then
         SSH_PUB_KEY_COMMAND="-k ${SSH_PUB_KEY_NAME}"
     fi
-    ./lib/prepare-sudo-user.sh -u ${USER} -p ${PASSWORD} -d ${DOMAIN} ${SSH_PUB_KEY_COMMAND} -r -q -l
+
+    # password is passed via environment instead of the command line
+    SUDO_USER_PWD="${PASSWORD}" ./lib/prepare-sudo-user.sh -u "${NEW_USER}" -d "${DOMAIN}" ${SSH_PUB_KEY_COMMAND} -r -q -l
 fi
 
 PREPARE_SERVER_FLAGS=""
 if [ ${INSTALL_DOCKER} == true ]; then PREPARE_SERVER_FLAGS="-o"; fi
 if [ ${INSTALL_NGINX} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -g"; fi
 if [ ${INSTALL_LETSENCRYPT} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -l"; fi
+if [ ${INSTALL_FAIL2BAN} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -f"; fi
+if [ ${ENABLE_FIREWALL} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -w"; fi
 if [ ${UPDATE_LOCALE_LANGUAGE} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -c"; fi
 
-scp ./lib/prepare-server.sh ${USER}@${DOMAIN}:
-ssh -t ${USER}@${DOMAIN} "./prepare-server.sh ${PREPARE_SERVER_FLAGS}"
-ssh -t ${USER}@${DOMAIN} "rm prepare-server.sh"
+scp ./lib/prepare-server.sh "${NEW_USER}@${DOMAIN}:"
+ssh -t "${NEW_USER}@${DOMAIN}" "./prepare-server.sh ${PREPARE_SERVER_FLAGS}"
+ssh -t "${NEW_USER}@${DOMAIN}" "rm prepare-server.sh"
 
 echo "" && echo "[INFO] Done. Server set up. Rebooting now..."
-ssh -t ${USER}@${DOMAIN} "sudo reboot"
+ssh -t "${NEW_USER}@${DOMAIN}" "sudo reboot"

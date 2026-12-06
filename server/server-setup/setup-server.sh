@@ -124,9 +124,13 @@ if [ ${ENABLE_FIREWALL} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_F
 if [ ${UPDATE_LOCALE_LANGUAGE} == true ]; then PREPARE_SERVER_FLAGS="${PREPARE_SERVER_FLAGS} -c"; fi
 
 scp ./lib/prepare-server.sh "${NEW_USER}@${DOMAIN}:"
-# clean up the remote copy even if the setup fails midway
+# clean up the remote copy even if the setup fails midway (the trap covers
+# failures; the explicit rm below covers the success path — the trap alone
+# would fire too late, because the reboot at the end takes the server down
+# before the trap's ssh can run)
 trap 'ssh "${NEW_USER}@${DOMAIN}" "rm -f prepare-server.sh" > /dev/null 2>&1 || true' EXIT
 ssh -t "${NEW_USER}@${DOMAIN}" "./prepare-server.sh ${PREPARE_SERVER_FLAGS}"
+ssh -t "${NEW_USER}@${DOMAIN}" "rm -f prepare-server.sh"
 
 echo "" && echo "[INFO] Done. Server set up. Rebooting now..."
 ssh -t "${NEW_USER}@${DOMAIN}" "sudo reboot"

@@ -82,59 +82,57 @@ if [ -n "${SSH_PUB_KEY_NAME}" ]; then
 fi
 
 echo "" && echo "[INFO] resetting server's ssh pubkey..."
-SERVER_IP=$(dig +short ${DOMAIN})
-
-if [ "$(uname)" == Darwin ]; then
-    ssh-keygen -R ${DOMAIN} > /dev/null 2>&1 || true
-    ssh-keygen -R ${SERVER_IP} > /dev/null 2>&1 || true
+# dig may not be installed; fall back to getent. An IP literal resolves to nothing.
+if command -v dig > /dev/null 2>&1; then
+    SERVER_IP=$(dig +short "${DOMAIN}" 2>/dev/null | head -1 || true)
 else
-    ssh-keygen -f "${HOME}/.ssh/known_hosts" -R ${DOMAIN} > /dev/null 2>&1 || true
-    ssh-keygen -f "${HOME}/.ssh/known_hosts" -R ${SERVER_IP} > /dev/null 2>&1 || true
+    SERVER_IP=$(getent hosts "${DOMAIN}" 2>/dev/null | awk '{print $1}' | head -1 || true)
 fi
+
+if [ -n "${SERVER_IP}" ]; then
+    ssh-keygen -f "${HOME}/.ssh/known_hosts" -R "${SERVER_IP}" > /dev/null 2>&1 || true
+fi
+ssh-keygen -f "${HOME}/.ssh/known_hosts" -R "${DOMAIN}" > /dev/null 2>&1 || true
 
 
 # CAUTION: The sudo user is created FIRST and root login is disabled only afterwards.
 # This way a failure while creating the user cannot lock you out of the server.
+# Everything runs in ONE root@ session, because create-sudo-user.sh removes
+# root's authorized_keys as its last step — any separate root@ connection
+# afterwards would be rejected.
 
 echo "" && echo "[INFO] copying sudo user script to server..."
 scp "${LIB_FOLDER_PATH}/${CREATE_SUDO_USER_SCRIPT_NAME}" root@${DOMAIN}:
 
 echo "" && echo "[INFO] creating new sudo user..."
-# password is piped via stdin so it never appears in the remote command line
-printf '%s' "${SUDO_USER_PWD}" | ssh -t root@${DOMAIN} "./${CREATE_SUDO_USER_SCRIPT_NAME} -u ${SUDO_USER_NAME}"
+REMOTE_CMD="./${CREATE_SUDO_USER_SCRIPT_NAME} -u ${SUDO_USER_NAME}"
 
 if [ -n "${SSH_PUB_KEY:-}" ]; then
-    echo "[INFO] adding operator ssh pubkey to new sudo user..."
-    ssh -t root@${DOMAIN} "printf '%s\n' '${SSH_PUB_KEY}' >> /home/${SUDO_USER_NAME}/.ssh/authorized_keys"
+    REMOTE_CMD="${REMOTE_CMD} && printf '%s\n' '${SSH_PUB_KEY}' >> /home/${SUDO_USER_NAME}/.ssh/authorized_keys"
 fi
 
 if [ ${DISABLE_ROOT_LOGIN} == true ] || [ ${DISABLE_PASSWORD_LOGIN} == true ]; then
     echo "" && echo "[INFO] hardening ssh config..."
-    HARDENING_CMD="sudo mkdir -p /etc/ssh/sshd_config.d && "
-
-    if ! grep -qE '^Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
-        HARDENING_CMD="${HARDENING_CMD}sudo sed -i '1s|^|Include /etc/ssh/sshd_config.d/*.conf\n|' /etc/ssh/sshd_config && "
-    fi
-
-    HARDENING_CMD="${HARDENING_CMD}sudo sh -c '"
+    REMOTE_CMD="${REMOTE_CMD} && mkdir -p /etc/ssh/sshd_config.d"
+    REMOTE_CMD="${REMOTE_CMD} && { grep -qE '^Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config || sed -i '1s|^|Include /etc/ssh/sshd_config.d/*.conf\n|' /etc/ssh/sshd_config; }"
+    REMOTE_CMD="${REMOTE_CMD} && : > ${SSHD_HARDENING_DROPIN}"
     if [ ${DISABLE_ROOT_LOGIN} == true ]; then
-        HARDENING_CMD="${HARDENING_CMD}echo \"PermitRootLogin no\" > ${SSHD_HARDENING_DROPIN} && "
-    else
-        HARDENING_CMD="${HARDENING_CMD}sudo touch ${SSHD_HARDENING_DROPIN} && "
+        REMOTE_CMD="${REMOTE_CMD} && echo 'PermitRootLogin no' >> ${SSHD_HARDENING_DROPIN}"
     fi
     if [ ${DISABLE_PASSWORD_LOGIN} == true ]; then
-        HARDENING_CMD="${HARDENING_CMD}echo \"PasswordAuthentication no\" >> ${SSHD_HARDENING_DROPIN}"
+        REMOTE_CMD="${REMOTE_CMD} && echo 'PasswordAuthentication no' >> ${SSHD_HARDENING_DROPIN}"
     fi
-    HARDENING_CMD="${HARDENING_CMD}' && "
-
     # validate the config before reloading, otherwise sshd could end up unreachable
-    HARDENING_CMD="${HARDENING_CMD}sudo sshd -t && sudo systemctl reload ssh"
-
-    ssh -t root@${DOMAIN} "${HARDENING_CMD}"
+    REMOTE_CMD="${REMOTE_CMD} && sshd -t && systemctl reload ssh"
 fi
+
+# password is piped via stdin so it never appears in the remote command line
+printf '%s\n' "${SUDO_USER_PWD}" | ssh root@${DOMAIN} "${REMOTE_CMD}"
 
 # disable password for full automation
 if [ ${DISABLE_PASSWORD_REQUEST} == true ]; then
     echo "" && echo "[INFO] disabling sudo user password request..."
-    ssh -t ${SUDO_USER_NAME}@${DOMAIN} "echo '${SUDO_USER_NAME} ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/${SUDO_USER_NAME} > /dev/null && sudo chmod 440 /etc/sudoers.d/${SUDO_USER_NAME} && sudo visudo -c"
+    # sudo -S reads the password from stdin (first line), so it never appears
+    # in the remote command line either
+    printf '%s\n' "${SUDO_USER_PWD}" | ssh ${SUDO_USER_NAME}@${DOMAIN} "sudo -S sh -c 'echo \"${SUDO_USER_NAME} ALL=(ALL) NOPASSWD: ALL\" > /etc/sudoers.d/${SUDO_USER_NAME} && chmod 440 /etc/sudoers.d/${SUDO_USER_NAME} && visudo -c'"
 fi

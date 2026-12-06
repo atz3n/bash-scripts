@@ -288,7 +288,14 @@ fi
 
 if [ ${INSTALL_FAIL2BAN} == true ]; then
     echo "" && echo "[INFO] installing fail2ban..."
-    sudo apt install -y fail2ban
+    sudo apt install -y fail2ban python3-systemd
+    # Debian 12 logs ssh to journald, not /var/log/auth.log — the default
+    # sshd jail then finds no log file and fail2ban refuses to start
+    if [ ! -f /var/log/auth.log ]; then
+        echo "[INFO] no /var/log/auth.log found, pointing the sshd jail at journald..."
+        sudo mkdir -p /etc/fail2ban/jail.d
+        printf '[sshd]\nenabled = true\nbackend = systemd\n' | sudo tee /etc/fail2ban/jail.d/sshd.local > /dev/null
+    fi
     sudo systemctl enable --now fail2ban
 fi
 

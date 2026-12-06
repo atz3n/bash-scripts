@@ -47,7 +47,9 @@ done
 ###################################################################################################
 
 if [ -z "${USER_PASSWORD}" ]; then
-    read -r USER_PASSWORD
+    # '|| true': a password without trailing newline makes read hit EOF and
+    # return non-zero — the variable is still set, so don't let set -e kill us
+    IFS= read -r USER_PASSWORD || true
 fi
 
 if id -u "${USER_NAME}" > /dev/null 2>&1; then

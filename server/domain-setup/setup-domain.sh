@@ -75,7 +75,8 @@ WEBSOCKET_FLAG=""
 if [ ${ALLOW_WEBSOCKET} == true ]; then WEBSOCKET_FLAG="-w"; fi
 
 scp ./lib/nginx-config.sh "${DOMAIN_USER}@${DOMAIN}:"
+# clean up the remote copy even if the setup fails midway
+trap 'ssh "${DOMAIN_USER}@${DOMAIN}" "rm -f nginx-config.sh" > /dev/null 2>&1 || true' EXIT
 ssh -t "${DOMAIN_USER}@${DOMAIN}" "./nginx-config.sh -d ${DOMAIN} -p ${APPLICATION_PORT} ${WEBSOCKET_FLAG}"
-ssh -t "${DOMAIN_USER}@${DOMAIN}" "rm nginx-config.sh"
 
 echo "" && echo "[INFO] Done. Domain set up."

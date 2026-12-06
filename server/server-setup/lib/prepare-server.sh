@@ -280,9 +280,12 @@ if [ ${INSTALL_LETSENCRYPT} == true ]; then
         # plugin fails on every real renewal attempt with "Could not find a
         # usable 'nginx' binary" and the certificate silently expires.
         if ! sudo crontab -l 2>/dev/null | grep -q "^PATH="; then
-            (echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"; sudo crontab -l 2>/dev/null) | sudo crontab -
+            # '|| true': on an empty crontab 'crontab -l' exits 1, which under
+            # pipefail would abort the whole pipeline (and the script) after a
+            # successful write
+            (echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"; sudo crontab -l 2>/dev/null || true) | sudo crontab -
         fi
-        (sudo crontab -l 2>/dev/null; echo "${LETSENCRYPT_RENEW_EVENT}	/bin/bash /home/${LOCAL_USER}/lets-encrypt/renew-certificate.sh") | sudo crontab -
+        (sudo crontab -l 2>/dev/null || true; echo "${LETSENCRYPT_RENEW_EVENT}	/bin/bash /home/${LOCAL_USER}/lets-encrypt/renew-certificate.sh") | sudo crontab -
     fi
 fi
 
